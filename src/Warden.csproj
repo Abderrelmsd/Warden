@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RepositoryUrl>https://github.com/Abderrelmsd/Warden</RepositoryUrl>
+    <PackageProjectUrl>https://github.com/Abderrelmsd/Warden</PackageProjectUrl>
+    <PackageId>Warden</PackageId>
+    <Description>Signed webhook delivery: HMAC (Standard Webhooks) signatures, Keep-held signing secrets, Relay-backed reliable delivery over Wire, delivery log.</Description>
+    <RootNamespace>Warden</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="10.0.12" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.12" />
+    <PackageReference Include="Microsoft.Extensions.Options" Version="10.0.12" />
+    <PackageReference Include="Microsoft.Extensions.Options.DataAnnotations" Version="10.0.12" />
+    <PackageReference Include="Relay" Version="0.1.0" />
+    <PackageReference Include="Keep" Version="0.1.0" />
+    <PackageReference Include="Cipher" Version="0.1.0" />
+    <PackageReference Include="Wire" Version="0.1.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Warden.Tests" />
+  </ItemGroup>
+</Project>
