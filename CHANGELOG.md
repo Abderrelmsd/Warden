@@ -6,6 +6,7 @@ All notable changes to Warden are recorded here. The format follows [Keep a Chan
 
 ### Changed
 
+- NuGet package ID is now `abderrelmsd.Warden` (the `abderrelmsd.` prefix avoids clashes on nuget.org). Namespaces and assembly names are unchanged. Packages come from nuget.org, so the GitHub Packages feed and its sign-in are gone from `nuget.config` and CI.
 - Internal package references aligned to the versions now in this set: Cipher 0.1.0 to 0.2.0, Relay 0.1.0 to 0.3.0.
 
 ### Added
