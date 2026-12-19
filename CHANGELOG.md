@@ -12,6 +12,12 @@ All notable changes to Warden are recorded here. The format follows [Keep a Chan
 
 - GitHub Actions workflow that restores, builds, tests and packs on every push and pull request.
 - `SECURITY.md` and this changelog.
+- Package license (MIT) and tags in the NuGet package metadata.
+- The SSRF guard now also refuses test and benchmarking ranges, NAT64, 6to4, Teredo and IPv4-compatible IPv6 addresses (judging the IPv4 address inside where there is one).
+
+### Removed
+
+- Names of unreleased packages from the feed mapping in `nuget.config`.
 
 ## [0.1.0]
 

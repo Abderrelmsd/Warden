@@ -4,6 +4,7 @@
     <PackageProjectUrl>https://github.com/Abderrelmsd/Warden</PackageProjectUrl>
     <PackageId>Warden</PackageId>
     <Description>Signed webhook delivery: HMAC (Standard Webhooks) signatures, Keep-held signing secrets, Relay-backed reliable delivery over Wire, delivery log.</Description>
+    <PackageTags>dotnet;csharp;webhooks;hmac;ssrf;security;standard-webhooks</PackageTags>
     <RootNamespace>Warden</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
