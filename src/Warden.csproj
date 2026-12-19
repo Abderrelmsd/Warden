@@ -12,10 +12,11 @@
     <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.12" />
     <PackageReference Include="Microsoft.Extensions.Options" Version="10.0.12" />
     <PackageReference Include="Microsoft.Extensions.Options.DataAnnotations" Version="10.0.12" />
-    <PackageReference Include="Abderrelmsd.Relay" Version="0.3.0" />
-    <PackageReference Include="Abderrelmsd.Keep" Version="0.1.0" />
-    <PackageReference Include="Abderrelmsd.Cipher" Version="0.2.0" />
-    <PackageReference Include="Abderrelmsd.Wire" Version="0.1.0" />
+    <PackageReference Include="Abderrelmsd.Relay" Version="0.3.1" />
+    <PackageReference Include="Abderrelmsd.Keep" Version="0.3.0" />
+    <PackageReference Include="Abderrelmsd.Cipher" Version="0.3.0" />
+    <PackageReference Include="Abderrelmsd.Wire" Version="0.2.0" />
+    <PackageReference Include="Npgsql" Version="10.0.3" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Warden.Tests" />

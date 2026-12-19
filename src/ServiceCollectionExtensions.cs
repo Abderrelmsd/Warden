@@ -3,6 +3,7 @@ using System.Net.Sockets;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
+using Npgsql;
 using Relay;
 using Wire;
 
@@ -28,6 +29,17 @@ public static class ServiceCollectionExtensions
         services.TryAddSingleton<IWebhookPublisher, WebhookPublisher>();
         services.TryAddSingleton<IDeliveryLog, DeliveryLog>();
         services.AddSingleton<IRelayDestination, WardenDestination>();
+        return services;
+    }
+
+    /// <summary>
+    /// Keeps endpoints and the delivery log in Postgres (<see cref="PostgresWardenStore"/>). Call before <see cref="AddWarden"/>, and apply
+    /// <see cref="PostgresWardenStore.SchemaFor"/> in a migration.
+    /// </summary>
+    public static IServiceCollection AddWardenPostgres(this IServiceCollection services, Func<IServiceProvider, NpgsqlDataSource> dataSource, string schema = "public")
+    {
+        services.RemoveAll<IWardenStore>();
+        services.AddSingleton<IWardenStore>(sp => new PostgresWardenStore(dataSource(sp), schema));
         return services;
     }
 

@@ -6,6 +6,7 @@ All notable changes to Warden are recorded here. The format follows [Keep a Chan
 
 ### Changed
 
+- Now includes the work from the feature branches (`feature/postgres-store`); the package version is 0.2.0. Earlier history lives on those branches.
 - NuGet package ID is now `Abderrelmsd.Warden` (the `Abderrelmsd.` prefix avoids clashes on nuget.org). Namespaces and assembly names are unchanged. Packages come from nuget.org, so the GitHub Packages feed and its sign-in are gone from `nuget.config` and CI.
 - Internal package references aligned to the versions now in this set: Cipher 0.1.0 to 0.2.0, Relay 0.1.0 to 0.3.0.
 

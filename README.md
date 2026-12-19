@@ -56,6 +56,10 @@ One row per attempt with the status, duration and a sanitized snippet of the res
 
 A subscriber-supplied URL is a request to an arbitrary server, so Warden checks it three times: the URL shape at registration (https only, no credentials, no loopback, private, link-local or metadata addresses), the DNS result at delivery time, and again at connect time using `CreateSafeHandler`, which also disables redirects and closes the DNS-rebinding window. For local development you can relax this with `AllowInsecureHttp` and `AllowPrivateNetworks`.
 
+## Postgres storage
+
+`AddWardenPostgres(sp => dataSource, schema)` keeps endpoints and the delivery log in Postgres; apply `PostgresWardenStore.SchemaFor(schema)` in a migration. Every query names its tenant, so the store also works on a connection that row-level security does not filter (the dispatcher delivers across tenants). A host that protects the tables with RLS gives the store such a connection.
+
 ## Tenancy and storage
 
 Every id-based management call takes the tenant id and treats another tenant's endpoint as not found. Storage is behind `IWardenStore`; the in-memory default is meant to be replaced by a Bedrock-backed store in products, because Warden has no Bedrock dependency.
