@@ -11,9 +11,9 @@
     <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.12" />
     <PackageReference Include="Microsoft.Extensions.Options" Version="10.0.12" />
     <PackageReference Include="Microsoft.Extensions.Options.DataAnnotations" Version="10.0.12" />
-    <PackageReference Include="Relay" Version="0.1.0" />
+    <PackageReference Include="Relay" Version="0.3.0" />
     <PackageReference Include="Keep" Version="0.1.0" />
-    <PackageReference Include="Cipher" Version="0.1.0" />
+    <PackageReference Include="Cipher" Version="0.2.0" />
     <PackageReference Include="Wire" Version="0.1.0" />
   </ItemGroup>
   <ItemGroup>
