@@ -474,5 +474,8 @@ public class SsrfGuardTests
     [InlineData("127.0.0.1", true)] [InlineData("0.0.0.0", true)] [InlineData("10.255.0.1", true)] [InlineData("172.31.255.255", true)] [InlineData("172.32.0.1", false)]
     [InlineData("192.168.0.1", true)] [InlineData("169.254.169.254", true)] [InlineData("100.64.0.1", true)] [InlineData("224.0.0.1", true)] [InlineData("::1", true)]
     [InlineData("fe80::1", true)] [InlineData("fc00::1", true)] [InlineData("::ffff:192.168.1.1", true)]
+    [InlineData("192.0.2.1", true)] [InlineData("198.51.100.7", true)] [InlineData("203.0.113.9", true)] [InlineData("198.18.0.1", true)] [InlineData("198.20.0.1", false)] [InlineData("192.88.99.1", true)]
+    [InlineData("64:ff9b::a00:1", true)] [InlineData("64:ff9b::808:808", false)] [InlineData("64:ff9b:1::1", true)]
+    [InlineData("2002:a00:1::", true)] [InlineData("2002:808:808::", false)] [InlineData("2001::1", true)] [InlineData("2001:db8::1", true)] [InlineData("100::1", true)] [InlineData("::10.0.0.1", true)]
     public void Address_classification(string ip, bool blocked) => Assert.Equal(blocked, SsrfGuard.IsBlocked(IPAddress.Parse(ip)));
 }

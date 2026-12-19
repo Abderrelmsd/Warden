@@ -48,11 +48,27 @@ public sealed class SsrfGuard(WardenOptions options, Func<string, CancellationTo
                 || (b[0] == 192 && b[1] == 168)                                  // 192.168/16
                 || (b[0] == 169 && b[1] == 254)                                  // link-local + cloud metadata (169.254.169.254)
                 || (b[0] == 100 && b[1] is >= 64 and <= 127)                     // CGNAT 100.64/10
-                || (b[0] == 192 && b[1] == 0 && b[2] == 0);                      // 192.0.0/24
+                || (b[0] == 192 && b[1] == 0 && b[2] == 0)                       // 192.0.0/24
+                || (b[0] == 192 && b[1] == 0 && b[2] == 2)                       // TEST-NET-1 192.0.2/24
+                || (b[0] == 198 && b[1] == 51 && b[2] == 100)                    // TEST-NET-2 198.51.100/24
+                || (b[0] == 203 && b[1] == 0 && b[2] == 113)                     // TEST-NET-3 203.0.113/24
+                || (b[0] == 198 && b[1] is 18 or 19)                             // benchmarking 198.18/15
+                || (b[0] == 192 && b[1] == 88 && b[2] == 99);                    // 6to4 relay anycast 192.88.99/24
         }
         if (ip.AddressFamily == AddressFamily.InterNetworkV6)
         {
             var b = ip.GetAddressBytes();
+
+            // Forms that carry an IPv4 address: judge the address inside.
+            if (b[..12].All(x => x == 0)) return true;                                          // ::/96, IPv4-compatible (deprecated)
+            if (b[0] == 0x00 && b[1] == 0x64 && b[2] == 0xFF && b[3] == 0x9B && b[4..12].All(x => x == 0))
+                return IsBlocked(new IPAddress(b[12..]));                                       // NAT64 64:ff9b::/96
+            if (b[0] == 0x00 && b[1] == 0x64 && b[2] == 0xFF && b[3] == 0x9B && b[4] == 0x00 && b[5] == 0x01) return true; // 64:ff9b:1::/48 local-use NAT64
+            if (b[0] == 0x20 && b[1] == 0x02) return IsBlocked(new IPAddress(b[2..6]));        // 6to4 2002::/16
+            if (b[0] == 0x20 && b[1] == 0x01 && b[2] == 0x00 && b[3] == 0x00) return true;     // Teredo 2001::/32
+            if (b[0] == 0x20 && b[1] == 0x01 && b[2] == 0x0D && b[3] == 0xB8) return true;     // documentation 2001:db8::/32
+            if (b[0] == 0x01 && b[1] == 0x00 && b[2..8].All(x => x == 0)) return true;         // discard-only 100::/64
+
             return ip.IsIPv6LinkLocal || ip.IsIPv6SiteLocal || ip.IsIPv6Multicast || (b[0] & 0xFE) == 0xFC; // fe80::/10, fec0::/10, ff00::/8, fc00::/7
         }
         return true;
