@@ -7,7 +7,7 @@ Warden is a composition of other packages in this set: Relay for reliable delive
 ## Install
 
 ```bash
-dotnet add package abderrelmsd.Warden
+dotnet add package Abderrelmsd.Warden
 ```
 
 ## Quick start
