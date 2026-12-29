@@ -8,15 +8,14 @@
     <RootNamespace>Warden</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="10.0.12" />
-    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.12" />
-    <PackageReference Include="Microsoft.Extensions.Options" Version="10.0.12" />
-    <PackageReference Include="Microsoft.Extensions.Options.DataAnnotations" Version="10.0.12" />
+    <!-- The version other libraries bring has a known vulnerability (GHSA-jhxf-6qff-p2jg). -->
+    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="11.0.1" />
+    <PackageReference Include="Microsoft.Extensions.Options.DataAnnotations" Version="11.0.1" />
     <PackageReference Include="Abderrelmsd.Relay" Version="0.3.1" />
     <PackageReference Include="Abderrelmsd.Keep" Version="0.3.0" />
     <PackageReference Include="Abderrelmsd.Cipher" Version="0.3.0" />
     <PackageReference Include="Abderrelmsd.Wire" Version="0.2.0" />
-    <PackageReference Include="Npgsql" Version="10.0.3" />
+    <PackageReference Include="Npgsql" Version="11.0.0" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Warden.Tests" />
