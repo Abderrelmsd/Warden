@@ -25,7 +25,8 @@ public sealed class PostgresWardenStore(NpgsqlDataSource dataSource, string sche
             secret_ref      text        NOT NULL,
             created_at      timestamptz NOT NULL,
             disabled_at     timestamptz,
-            disabled_reason text
+            disabled_reason text,
+            ordered         boolean     NOT NULL DEFAULT true
         );
         CREATE INDEX IF NOT EXISTS ix_warden_endpoints_tenant ON {Ident(schema)}.warden_endpoints (tenant_id, created_at);
         CREATE TABLE IF NOT EXISTS {Ident(schema)}.warden_deliveries (
@@ -40,8 +41,15 @@ public sealed class PostgresWardenStore(NpgsqlDataSource dataSource, string sche
             duration_ms      double precision NOT NULL,
             success          boolean     NOT NULL,
             error            text,
-            response_snippet text
+            response_snippet text,
+            outcome          smallint    NOT NULL DEFAULT 0,   -- 0 attempt, 1 delivered, 2 dead-lettered
+            failure_reason   text
         );
+        -- Upgrades from earlier versions: the same script adds what is missing and changes nothing else.
+        ALTER TABLE {Ident(schema)}.warden_endpoints  ADD COLUMN IF NOT EXISTS ordered boolean NOT NULL DEFAULT true;
+        ALTER TABLE {Ident(schema)}.warden_deliveries ADD COLUMN IF NOT EXISTS outcome smallint NOT NULL DEFAULT 0;
+        ALTER TABLE {Ident(schema)}.warden_deliveries ADD COLUMN IF NOT EXISTS failure_reason text;
+        CREATE INDEX IF NOT EXISTS ix_warden_deliveries_event ON {Ident(schema)}.warden_deliveries (tenant_id, event_id, at DESC);
         CREATE INDEX IF NOT EXISTS ix_warden_deliveries_tenant ON {Ident(schema)}.warden_deliveries (tenant_id, endpoint_id, at DESC);
         CREATE INDEX IF NOT EXISTS ix_warden_deliveries_at ON {Ident(schema)}.warden_deliveries (at);
         """;
@@ -49,10 +57,11 @@ public sealed class PostgresWardenStore(NpgsqlDataSource dataSource, string sche
     public async Task SaveEndpointAsync(WebhookEndpoint e, CancellationToken ct)
     {
         await using var cmd = dataSource.CreateCommand($"""
-            INSERT INTO {_endpoints} (id, tenant_id, url, event_types, is_active, description, secret_ref, created_at, disabled_at, disabled_reason)
-            VALUES (@id, @t, @url, @types, @active, @description, @secret, @created, @disabledAt, @disabledReason)
+            INSERT INTO {_endpoints} (id, tenant_id, url, event_types, is_active, description, secret_ref, created_at, disabled_at, disabled_reason, ordered)
+            VALUES (@id, @t, @url, @types, @active, @description, @secret, @created, @disabledAt, @disabledReason, @ordered)
             ON CONFLICT (id) DO UPDATE SET url = excluded.url, event_types = excluded.event_types, is_active = excluded.is_active,
-                description = excluded.description, secret_ref = excluded.secret_ref, disabled_at = excluded.disabled_at, disabled_reason = excluded.disabled_reason
+                description = excluded.description, secret_ref = excluded.secret_ref, disabled_at = excluded.disabled_at, disabled_reason = excluded.disabled_reason,
+                ordered = excluded.ordered
             """);
         cmd.Parameters.AddWithValue("id", e.Id);
         cmd.Parameters.AddWithValue("t", e.TenantId);
@@ -64,6 +73,7 @@ public sealed class PostgresWardenStore(NpgsqlDataSource dataSource, string sche
         cmd.Parameters.AddWithValue("created", e.CreatedAt);
         cmd.Parameters.Add(new NpgsqlParameter("disabledAt", NpgsqlDbType.TimestampTz) { Value = (object?)e.DisabledAt ?? DBNull.Value });
         cmd.Parameters.Add(new NpgsqlParameter("disabledReason", NpgsqlDbType.Text) { Value = (object?)e.DisabledReason ?? DBNull.Value });
+        cmd.Parameters.AddWithValue("ordered", e.Ordered);
         await cmd.ExecuteNonQueryAsync(ct);
     }
 
@@ -95,8 +105,8 @@ public sealed class PostgresWardenStore(NpgsqlDataSource dataSource, string sche
     public async Task AddDeliveryAsync(WebhookDelivery d, CancellationToken ct)
     {
         await using var cmd = dataSource.CreateCommand($"""
-            INSERT INTO {_deliveries} (id, endpoint_id, tenant_id, event_id, event_type, attempt, at, status_code, duration_ms, success, error, response_snippet)
-            VALUES (@id, @e, @t, @event, @type, @attempt, @at, @status, @ms, @success, @error, @snippet)
+            INSERT INTO {_deliveries} (id, endpoint_id, tenant_id, event_id, event_type, attempt, at, status_code, duration_ms, success, error, response_snippet, outcome, failure_reason)
+            VALUES (@id, @e, @t, @event, @type, @attempt, @at, @status, @ms, @success, @error, @snippet, @outcome, @reason)
             ON CONFLICT (id) DO NOTHING
             """);
         cmd.Parameters.AddWithValue("id", d.Id);
@@ -111,13 +121,15 @@ public sealed class PostgresWardenStore(NpgsqlDataSource dataSource, string sche
         cmd.Parameters.AddWithValue("success", d.Success);
         cmd.Parameters.Add(new NpgsqlParameter("error", NpgsqlDbType.Text) { Value = (object?)d.Error ?? DBNull.Value });
         cmd.Parameters.Add(new NpgsqlParameter("snippet", NpgsqlDbType.Text) { Value = (object?)d.ResponseSnippet ?? DBNull.Value });
+        cmd.Parameters.Add(new NpgsqlParameter("outcome", NpgsqlDbType.Smallint) { Value = (short)d.Outcome });
+        cmd.Parameters.Add(new NpgsqlParameter("reason", NpgsqlDbType.Text) { Value = (object?)d.FailureReason ?? DBNull.Value });
         await cmd.ExecuteNonQueryAsync(ct);
     }
 
     public async Task<IReadOnlyList<WebhookDelivery>> ListDeliveriesAsync(string tenantId, Guid? endpointId, string? eventId, int skip, int take, CancellationToken ct)
     {
         await using var cmd = dataSource.CreateCommand($"""
-            SELECT id, endpoint_id, tenant_id, event_id, event_type, attempt, at, status_code, duration_ms, success, error, response_snippet
+            SELECT id, endpoint_id, tenant_id, event_id, event_type, attempt, at, status_code, duration_ms, success, error, response_snippet, outcome, failure_reason
             FROM {_deliveries}
             WHERE tenant_id = @t AND (@e::uuid IS NULL OR endpoint_id = @e) AND (@event::text IS NULL OR event_id = @event)
             ORDER BY at DESC, attempt DESC OFFSET @skip LIMIT @take
@@ -132,7 +144,7 @@ public sealed class PostgresWardenStore(NpgsqlDataSource dataSource, string sche
         while (await r.ReadAsync(ct))
             list.Add(new WebhookDelivery(r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetInt32(5),
                 r.GetFieldValue<DateTimeOffset>(6), r.IsDBNull(7) ? null : r.GetInt32(7), TimeSpan.FromMilliseconds(r.GetDouble(8)), r.GetBoolean(9),
-                r.IsDBNull(10) ? null : r.GetString(10), r.IsDBNull(11) ? null : r.GetString(11)));
+                r.IsDBNull(10) ? null : r.GetString(10), r.IsDBNull(11) ? null : r.GetString(11), (DeliveryOutcome)r.GetInt16(12), r.IsDBNull(13) ? null : r.GetString(13)));
         return list;
     }
 
@@ -143,11 +155,11 @@ public sealed class PostgresWardenStore(NpgsqlDataSource dataSource, string sche
         return await cmd.ExecuteNonQueryAsync(ct);
     }
 
-    private const string EndpointColumns = "id, tenant_id, url, event_types, is_active, description, secret_ref, created_at, disabled_at, disabled_reason";
+    private const string EndpointColumns = "id, tenant_id, url, event_types, is_active, description, secret_ref, created_at, disabled_at, disabled_reason, ordered";
 
     private static WebhookEndpoint ReadEndpoint(NpgsqlDataReader r) => new(r.GetGuid(0), r.GetString(1), new Uri(r.GetString(2)),
         r.GetFieldValue<string[]>(3), r.GetBoolean(4), r.IsDBNull(5) ? null : r.GetString(5), r.GetString(6), r.GetFieldValue<DateTimeOffset>(7),
-        r.IsDBNull(8) ? null : r.GetFieldValue<DateTimeOffset>(8), r.IsDBNull(9) ? null : r.GetString(9));
+        r.IsDBNull(8) ? null : r.GetFieldValue<DateTimeOffset>(8), r.IsDBNull(9) ? null : r.GetString(9), r.GetBoolean(10));
 
     private static string Ident(string name)
         => System.Text.RegularExpressions.Regex.IsMatch(name, "^[A-Za-z_][A-Za-z0-9_]{0,62}$") ? $"\"{name}\"" : throw new ArgumentException($"'{name}' is not a valid schema name.", nameof(name));

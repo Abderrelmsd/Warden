@@ -50,14 +50,29 @@ public static class ServiceCollectionExtensions
     public static SocketsHttpHandler CreateSafeHandler(WardenOptions options)
     {
         var guard = new SsrfGuard(options);
-        return new SocketsHttpHandler { AllowAutoRedirect = false, ConnectCallback = (ctx, ct) => ConnectVettedAsync(guard, options, ctx.DnsEndPoint, ct) };
+        var handler = new SocketsHttpHandler { AllowAutoRedirect = false, ConnectCallback = (ctx, ct) => ConnectVettedAsync(guard, options, ctx.DnsEndPoint, ct) };
+        if (options.Proxy is { } proxy)
+        {
+            // Through a proxy the connect callback is asked for the proxy's address, not the destination's, so the proxy (and only the proxy) is exempt from vetting.
+            // The destination itself is checked before every delivery (WardenDestination), but the proxy does its own lookup: see WardenOptions.Proxy.
+            var webProxy = new WebProxy(proxy) { BypassProxyOnLocal = false };
+            if (!string.IsNullOrEmpty(proxy.UserInfo))
+            {
+                var parts = proxy.UserInfo.Split(':', 2);
+                webProxy.Credentials = new NetworkCredential(Uri.UnescapeDataString(parts[0]), parts.Length > 1 ? Uri.UnescapeDataString(parts[1]) : "");
+            }
+            handler.Proxy = webProxy;
+            handler.UseProxy = true;
+        }
+        return handler;
     }
 
     internal static async ValueTask<Stream> ConnectVettedAsync(SsrfGuard guard, WardenOptions options, DnsEndPoint endpoint, CancellationToken ct,
         Func<IPAddress, int, CancellationToken, Task<Stream>>? connect = null, Func<string, CancellationToken, Task<IPAddress[]>>? resolve = null)
     {
         var addresses = IPAddress.TryParse(endpoint.Host, out var literal) ? [literal] : await (resolve ?? ((h, c) => Dns.GetHostAddressesAsync(h, c)))(endpoint.Host, ct);
-        if (!options.AllowPrivateNetworks && addresses.FirstOrDefault(SsrfGuard.IsBlocked) is { } bad)
+        var isProxy = options.Proxy is { } proxy && string.Equals(proxy.Host, endpoint.Host, StringComparison.OrdinalIgnoreCase) && proxy.Port == endpoint.Port;
+        if (!isProxy && guard.FirstRefused(endpoint.Host, addresses) is { } bad)
             throw new WebhookUrlRejectedException($"'{endpoint.Host}' resolves to non-public address {bad}.");
 
         Exception? last = null;

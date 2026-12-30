@@ -35,11 +35,11 @@ internal sealed class WardenDestination(IWardenStore store, ISecretVault keep, I
         var started = Stopwatch.GetTimestamp();
 
         var endpoint = await store.GetEndpointAsync(job.EndpointId, ct);
-        if (endpoint is null) throw await Fail(message, job, started, null, "Endpoint no longer exists.", null, permanent: true, ct);
-        if (!endpoint.IsActive) throw await Fail(message, job, started, null, "Endpoint is disabled.", null, permanent: true, ct);
+        if (endpoint is null) throw await Fail(message, job, started, null, FailureReasons.DestinationUnavailable, "Endpoint no longer exists.", null, ct);
+        if (!endpoint.IsActive) throw await Fail(message, job, started, null, FailureReasons.DestinationUnavailable, "Endpoint is disabled.", null, ct);
 
         try { await ssrf.ValidateResolvedAsync(endpoint.Url, ct); }
-        catch (WebhookUrlRejectedException ex) { throw await Fail(message, job, started, null, ex.Message, null, permanent: true, ct); }
+        catch (WebhookUrlRejectedException ex) { throw await Fail(message, job, started, null, FailureReasons.Rejected, ex.Message, null, ct); }
 
         var secrets = await LoadSecrets(endpoint, ct);
         var timestamp = time.GetUtcNow().ToUnixTimeSeconds();
@@ -76,13 +76,13 @@ internal sealed class WardenDestination(IWardenStore store, ISecretVault keep, I
         {
             var status = (int)response.StatusCode;
             var snippet = await Snippet(response, ct);
-            if (response.IsSuccessStatusCode) { await Log(message, job, started, status, true, null, snippet, ct); return; }
+            if (response.IsSuccessStatusCode) { await Log(message, job, started, status, true, null, snippet, ct, DeliveryOutcome.Delivered); return; }
 
             switch (status)
             {
                 case 410:
                     await store.SaveEndpointAsync(endpoint with { IsActive = false, DisabledAt = time.GetUtcNow(), DisabledReason = "Receiver answered 410 Gone." }, ct);
-                    throw await Fail(message, job, started, status, "HTTP 410 Gone: endpoint disabled.", snippet, permanent: true, ct);
+                    throw await Fail(message, job, started, status, FailureReasons.DestinationUnavailable, "HTTP 410 Gone: endpoint disabled.", snippet, ct);
                 case 429:
                     await Log(message, job, started, status, false, "HTTP 429 Too Many Requests", snippet, ct);
                     throw new RelayRetryAfterException(RetryAfter(response) ?? TimeSpan.FromMinutes(1), "HTTP 429");
@@ -90,7 +90,7 @@ internal sealed class WardenDestination(IWardenStore store, ISecretVault keep, I
                     await Log(message, job, started, status, false, $"HTTP {status}", snippet, ct);
                     throw new InvalidOperationException($"Receiver answered HTTP {status}.");
                 default: // 3xx (redirects are not followed) and other 4xx: the receiver rejected this delivery for good
-                    throw await Fail(message, job, started, status, $"HTTP {status}: receiver rejected the delivery.", snippet, permanent: true, ct);
+                    throw await Fail(message, job, started, status, FailureReasons.Rejected, $"HTTP {status}: receiver rejected the delivery.", snippet, ct);
             }
         }
     }
@@ -107,16 +107,30 @@ internal sealed class WardenDestination(IWardenStore store, ISecretVault keep, I
         return secrets;
     }
 
-    private async Task<Exception> Fail(RelayMessage m, WardenJob job, long started, int? status, string error, string? snippet, bool permanent, CancellationToken ct)
+    // The failure reason travels in the exception text as "reason: detail", which Relay hands back to OnDeadLetteredAsync.
+    private async Task<Exception> Fail(RelayMessage m, WardenJob job, long started, int? status, string reason, string error, string? snippet, CancellationToken ct)
     {
         await Log(m, job, started, status, false, error, snippet, ct);
-        logger.LogWarning("Webhook {Event} to endpoint {Endpoint} failed permanently: {Error}", job.EventId, job.EndpointId, error);
-        return new RelayPermanentFailureException(error);
+        logger.LogWarning("Webhook {Event} to endpoint {Endpoint} failed permanently ({Reason}): {Error}", job.EventId, job.EndpointId, reason, error);
+        return new RelayPermanentFailureException($"{reason}: {error}");
     }
 
-    private Task Log(RelayMessage m, WardenJob job, long started, int? status, bool success, string? error, string? snippet, CancellationToken ct)
+    /// <summary>Writes the terminal row: the one place the log says an event ended without success, and why.</summary>
+    public async Task OnDeadLetteredAsync(RelayMessage message, string reason, CancellationToken ct)
+    {
+        var job = JsonSerializer.Deserialize<WardenJob>(message.Payload);
+        if (job is null) return;
+        var category = FailureReasons.RetriesExhausted;
+        var detail = reason;
+        foreach (var known in new[] { FailureReasons.Rejected, FailureReasons.DestinationUnavailable })
+            if (reason.StartsWith(known + ": ", StringComparison.Ordinal)) { category = known; detail = reason[(known.Length + 2)..]; break; }
+        await store.AddDeliveryAsync(new WebhookDelivery(Guid.NewGuid(), job.EndpointId, job.TenantId, job.EventId, job.EventType, message.Attempts, time.GetUtcNow(), null,
+            TimeSpan.Zero, false, detail, null, DeliveryOutcome.DeadLettered, category), ct);
+    }
+
+    private Task Log(RelayMessage m, WardenJob job, long started, int? status, bool success, string? error, string? snippet, CancellationToken ct, DeliveryOutcome outcome = DeliveryOutcome.Attempt)
         => store.AddDeliveryAsync(new WebhookDelivery(Guid.NewGuid(), job.EndpointId, job.TenantId, job.EventId, job.EventType, m.Attempts, time.GetUtcNow(), status,
-            Stopwatch.GetElapsedTime(started), success, error, snippet), ct);
+            Stopwatch.GetElapsedTime(started), success, error, snippet, outcome), ct);
 
     private async Task<string?> Snippet(HttpResponseMessage response, CancellationToken ct)
     {

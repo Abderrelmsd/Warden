@@ -7,6 +7,17 @@ namespace Warden;
 public sealed class SsrfGuard(WardenOptions options, Func<string, CancellationToken, Task<IPAddress[]>>? resolve = null)
 {
     private readonly Func<string, CancellationToken, Task<IPAddress[]>> _resolve = resolve ?? ((host, ct) => Dns.GetHostAddressesAsync(host, ct));
+    private readonly NetworkAllowList _allow = NetworkAllowList.Parse(options.AllowedNetworks);
+
+    /// <summary>True when the guard is off for this host: everything is allowed, or the host is named in <see cref="WardenOptions.AllowedNetworks"/>.</summary>
+    private bool HostExempt(string host) => _allow.IsEmpty ? options.AllowPrivateNetworks : _allow.AllowsHost(host);
+
+    /// <summary>The first address that is non-public and not exempt, or null. A listed host is exempt whatever it resolves to.</summary>
+    internal IPAddress? FirstRefused(string host, IEnumerable<IPAddress> addresses)
+    {
+        if (HostExempt(host)) return null;
+        return addresses.FirstOrDefault(a => IsBlocked(a) && !_allow.ContainsAddress(a));
+    }
 
     /// <summary>Static checks for registration time (scheme, credentials, literal hosts).</summary>
     public void ValidateShape(Uri url)
@@ -15,12 +26,12 @@ public sealed class SsrfGuard(WardenOptions options, Func<string, CancellationTo
         if (url.Scheme != Uri.UriSchemeHttps && !(options.AllowInsecureHttp && url.Scheme == Uri.UriSchemeHttp))
             throw new WebhookUrlRejectedException("Webhook URLs must use https.");
         if (!string.IsNullOrEmpty(url.UserInfo)) throw new WebhookUrlRejectedException("Webhook URLs must not embed credentials.");
-        if (options.AllowPrivateNetworks) return;
+        if (HostExempt(url.Host)) return;
 
         var host = url.Host.TrimEnd('.').ToLowerInvariant();
         if (host is "localhost" or "metadata.google.internal" || host.EndsWith(".localhost") || host.EndsWith(".internal") || host.EndsWith(".local"))
             throw new WebhookUrlRejectedException($"'{host}' is not a public host.");
-        if (IPAddress.TryParse(url.Host.Trim('[', ']'), out var ip) && IsBlocked(ip))
+        if (IPAddress.TryParse(url.Host.Trim('[', ']'), out var ip) && IsBlocked(ip) && !_allow.ContainsAddress(ip))
             throw new WebhookUrlRejectedException($"{ip} is not a public address.");
     }
 
@@ -28,10 +39,10 @@ public sealed class SsrfGuard(WardenOptions options, Func<string, CancellationTo
     public async Task ValidateResolvedAsync(Uri url, CancellationToken ct)
     {
         ValidateShape(url);
-        if (options.AllowPrivateNetworks || IPAddress.TryParse(url.Host.Trim('[', ']'), out _)) return;
+        if (HostExempt(url.Host) || IPAddress.TryParse(url.Host.Trim('[', ']'), out _)) return;
         var addresses = await _resolve(url.Host, ct);
         if (addresses.Length == 0) throw new WebhookUrlRejectedException($"'{url.Host}' did not resolve.");
-        var bad = addresses.FirstOrDefault(IsBlocked);
+        var bad = FirstRefused(url.Host, addresses);
         if (bad is not null) throw new WebhookUrlRejectedException($"'{url.Host}' resolves to non-public address {bad}.");
     }
 

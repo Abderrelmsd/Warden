@@ -319,7 +319,7 @@ public class DeliveryTests
         var dead = Assert.Single(await env.RelayAdmin.ListDeadLettersAsync());
         Assert.Equal(4, dead.Attempts);
         Assert.StartsWith("warden:", dead.Destination);
-        Assert.Equal(4, (await env.Log.ListAsync("acme")).Count(d => !d.Success && d.Error!.Contains("connection refused")));
+        Assert.Equal(4, (await env.Log.ListAsync("acme")).Count(d => d.Outcome == DeliveryOutcome.Attempt && !d.Success && d.Error!.Contains("connection refused")));
         // Replay: requeue the dead letter once the receiver is healthy again.
         env.Receiver.Throw = null;
         Assert.True(await env.RelayAdmin.RequeueAsync(dead.Id));
@@ -337,7 +337,7 @@ public class DeliveryTests
         await env.Deliver();
         Assert.Single(await env.RelayAdmin.ListDeadLettersAsync());
         Assert.Equal(1, env.Receiver.Requests.Count);
-        Assert.Equal("invalid signature", (await env.Log.ListAsync("acme")).Single().ResponseSnippet);
+        Assert.Equal("invalid signature", (await env.Log.ListAsync("acme")).Single(d => d.Outcome == DeliveryOutcome.Attempt).ResponseSnippet);
 
         await env.Publisher.PublishAsync("acme", "x.z", null);
         env.Receiver.Respond = _ => new HttpResponseMessage(HttpStatusCode.Gone);
@@ -379,7 +379,7 @@ public class DeliveryTests
         await env.Publisher.PublishAsync("acme", "x.y", null);
         await env.Deliver();                                                                    // …but its DNS answer is 10.1.2.3
         Assert.Empty(env.Receiver.Requests);
-        Assert.Contains("non-public", (await env.Log.ListAsync("acme", ep.Endpoint.Id)).Single().Error);
+        Assert.Contains("non-public", (await env.Log.ListAsync("acme", ep.Endpoint.Id)).Single(d => d.Outcome == DeliveryOutcome.Attempt).Error);
         Assert.Single(await env.RelayAdmin.ListDeadLettersAsync());
     }
 

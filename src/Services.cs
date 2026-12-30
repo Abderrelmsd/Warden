@@ -14,7 +14,7 @@ internal sealed class WebhookEndpoints(IWardenStore store, ISecretAdmin keep, Ss
 {
     private static readonly Regex EventTypeRegex = new(@"^(\*|[a-z0-9_-]+(\.[a-z0-9_-]+)*(\.\*)?)$", RegexOptions.Compiled);
 
-    public async Task<EndpointWithSecret> CreateAsync(string tenantId, Uri url, IEnumerable<string>? eventTypes = null, string? description = null, CancellationToken ct = default)
+    public async Task<EndpointWithSecret> CreateAsync(string tenantId, Uri url, IEnumerable<string>? eventTypes = null, string? description = null, bool? ordered = null, CancellationToken ct = default)
     {
         Require(tenantId);
         guard.ValidateShape(url);
@@ -25,7 +25,7 @@ internal sealed class WebhookEndpoints(IWardenStore store, ISecretAdmin keep, Ss
         await keep.PutAsync(secretRef, Encoding.UTF8.GetBytes(secret), ct);
         await keep.GrantAsync(options.Value.KeepPrincipal, secretRef, ct);
 
-        var endpoint = new WebhookEndpoint(id, tenantId, url, NormalizeTypes(eventTypes), true, description, secretRef, time.GetUtcNow());
+        var endpoint = new WebhookEndpoint(id, tenantId, url, NormalizeTypes(eventTypes), true, description, secretRef, time.GetUtcNow(), Ordered: ordered ?? options.Value.OrderedDelivery);
         await store.SaveEndpointAsync(endpoint, ct);
         return new EndpointWithSecret(endpoint, secret);
     }
@@ -38,11 +38,11 @@ internal sealed class WebhookEndpoints(IWardenStore store, ISecretAdmin keep, Ss
         return new EndpointWithSecret(e, secret);
     }
 
-    public async Task<WebhookEndpoint> UpdateAsync(string tenantId, Guid endpointId, Uri? url = null, IEnumerable<string>? eventTypes = null, string? description = null, CancellationToken ct = default)
+    public async Task<WebhookEndpoint> UpdateAsync(string tenantId, Guid endpointId, Uri? url = null, IEnumerable<string>? eventTypes = null, string? description = null, bool? ordered = null, CancellationToken ct = default)
     {
         var e = await Require(tenantId, endpointId, ct);
         if (url is not null) guard.ValidateShape(url);
-        var updated = e with { Url = url ?? e.Url, EventTypes = eventTypes is null ? e.EventTypes : NormalizeTypes(eventTypes), Description = description ?? e.Description };
+        var updated = e with { Url = url ?? e.Url, EventTypes = eventTypes is null ? e.EventTypes : NormalizeTypes(eventTypes), Description = description ?? e.Description, Ordered = ordered ?? e.Ordered };
         await store.SaveEndpointAsync(updated, ct);
         return updated;
     }
@@ -94,6 +94,17 @@ internal sealed class WebhookPublisher(IWardenStore store, IRelayOutbox outbox, 
         return await Enqueue(tenantId, eventType, data, eventId ?? "evt_" + Guid.NewGuid().ToString("N"), endpoints, ct);
     }
 
+    public async Task<PublishResult> PublishToEndpointAsync(string tenantId, Guid endpointId, string eventType, JsonNode? data, string eventId, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(tenantId)) throw new ArgumentException("Tenant id is required.", nameof(tenantId));
+        if (string.IsNullOrWhiteSpace(eventType)) throw new ArgumentException("Event type is required.", nameof(eventType));
+        if (string.IsNullOrWhiteSpace(eventId)) throw new ArgumentException("Event id is required: it is the idempotency key.", nameof(eventId));
+        var e = await store.GetEndpointAsync(endpointId, ct);
+        if (e is null || e.TenantId != tenantId) throw new EndpointNotFoundException(endpointId);
+        if (!e.IsActive) throw new EndpointDisabledException(endpointId);
+        return await Enqueue(tenantId, eventType, data, eventId, [e], ct);
+    }
+
     public async Task<PublishResult> SendTestAsync(string tenantId, Guid endpointId, CancellationToken ct = default)
     {
         var e = await store.GetEndpointAsync(endpointId, ct);
@@ -117,7 +128,7 @@ internal sealed class WebhookPublisher(IWardenStore store, IRelayOutbox outbox, 
             {
                 Destination = WardenDestination.DestinationFor(e.Id),
                 Payload = JsonSerializer.SerializeToUtf8Bytes(job),
-                OrderingKey = options.Value.OrderedDelivery ? "events" : null, // scoped to this endpoint's destination
+                OrderingKey = e.Ordered ? "events" : null, // scoped to this endpoint's destination
                 TenantId = tenantId,
                 MessageId = DeterministicId(e.Id, eventId),                    // publishing the same event twice is a no-op
             }, ct);
